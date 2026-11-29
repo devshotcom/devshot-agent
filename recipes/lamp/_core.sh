@@ -485,7 +485,7 @@ case "$ARCH" in
 esac
 mkdir -p /opt/openvscode-server
 wget -q -O /tmp/openvscode.tar.gz \
-  "https://github.com/gitpod-io/openvscode-server/releases/download/openvscode-server-v${OPENVSCODE_VERSION}/openvscode-server-v${OPENVSCODE_VERSION}-linux-${OV_ARCH}.tar.gz"
+  "https://github.com/gitpod-io/openvscode-server/releases/download/openvscode-server-v${OPENVSCODE_VERSION}/openvscode-server-v${OPENVSCODE_VERSION}-linux-${OV_ARCH}.tar.gz?download=1"
 tar -xzf /tmp/openvscode.tar.gz -C /opt/openvscode-server --strip-components=1
 rm /tmp/openvscode.tar.gz
 # Smoke test — system Node must be able to load the JS entry; the
