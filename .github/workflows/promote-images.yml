@@ -1,0 +1,151 @@
+name: Promote or roll back AMD64 rolling tags
+
+# Source of truth: apps/agent/docker/promote-images.yml in the devshotcom/devshot
+# monorepo. The monorepo's build-agent.yml copies this file to
+# .github/workflows/promote-images.yml in the devshot-agent repo with every
+# release, so this workflow runs there, beside build-images.yml, and uses the
+# same Docker Hub secrets.
+#
+# Spec 488 steps 2.3 and 2.6. build-images.yml moves only `amd64-kvm-canary`.
+# The rolling AMD64 family (`amd64`, `amd64-kvm`, and `amd64-fc` for a full
+# release) is moved here, by exactly two callers:
+#
+#   promote   the monorepo's Agent release (build-agent.yml, job
+#             promote-amd64-images), after its template bake succeeded and the
+#             Studio canary gave its verdict;
+#   rollback  the monorepo's "Roll back Agent image" workflow
+#             (rollback-agent.yml), which names an earlier immutable
+#             amd64-kvm-<sha>.
+#
+# Both can also be started by hand here (Actions → this workflow → Run
+# workflow, branch main) when the monorepo cannot dispatch.
+#
+# The tags are moved by docker/publish-validated-image.sh: Dom0 first, the KVM
+# commit marker last, the previous family restored when a step fails.
+#
+# Hosted on purpose: a manually started job must never run on the persistent
+# builders, and this job builds nothing, it only writes registry tags.
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: promote (a release, after bake and canary) or rollback (an earlier release)
+        required: true
+        type: choice
+        options:
+          - promote
+          - rollback
+      source_sha:
+        description: 40-character commit of this repository whose immutable images (amd64-<sha>, amd64-kvm-<sha>) the rolling tags shall name
+        required: true
+        type: string
+      release_mode:
+        description: Release mode of that commit (promote only; a rollback reads it from the image)
+        required: false
+        type: choice
+        options:
+          - regular
+          - full
+        default: regular
+      reason:
+        description: Who asked and why (kept in the run log and summary)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  # One writer of the rolling AMD64 family at a time; a move in flight is
+  # never cancelled half way.
+  group: promote-images-amd64
+  cancel-in-progress: false
+
+jobs:
+  move-rolling-tags:
+    # The workflow definition of main only, never one from another ref.
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PROMOTE_ACTION: ${{ inputs.action }}
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      RELEASE_MODE: ${{ inputs.release_mode }}
+      PROMOTE_REASON: ${{ inputs.reason }}
+    steps:
+      - name: Validate the request
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$PROMOTE_ACTION" in
+            promote|rollback) ;;
+            *) echo "ERROR: unsupported action" >&2; exit 64 ;;
+          esac
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "ERROR: source_sha must be 40 lowercase hex characters" >&2
+            exit 64
+          }
+          case "$RELEASE_MODE" in
+            regular|full) ;;
+            *) echo "ERROR: unsupported release mode" >&2; exit 64 ;;
+          esac
+          printf 'Requested by %s: %s %s\n' "$GITHUB_ACTOR" "$PROMOTE_ACTION" "$SOURCE_SHA"
+          printf 'Reason: %s\n' "${PROMOTE_REASON:-none given}"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A promotion arrives hours after its build. When a newer release was
+      # promoted in the meantime, moving the tags to this one would take every
+      # host back a release. A rollback is the deliberate exception.
+      - name: Refuse a promotion that a newer release has overtaken
+        id: order
+        if: ${{ inputs.action == 'promote' }}
+        shell: bash
+        env:
+          GITHUB_API_TOKEN: ${{ github.token }}
+          MIRROR_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          order="$(bash docker/promotion-order.sh "$SOURCE_SHA")"
+          echo "order=$order" >> "$GITHUB_OUTPUT"
+          case "$order" in
+            ahead|unknown|identical) echo "The candidate is ${order} of the rolling image." ;;
+            behind|diverged)
+              echo "::error::Not promoted: $SOURCE_SHA is ${order} of the image the rolling amd64-kvm tag names. A newer release was promoted first. Use action 'rollback' to go back on purpose."
+              exit 1
+              ;;
+            *) echo "ERROR: unexpected promotion order: $order" >&2; exit 1 ;;
+          esac
+
+      - name: Move the rolling AMD64 family
+        shell: bash
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          case "$PROMOTE_ACTION:$RELEASE_MODE" in
+            promote:regular) bash docker/publish-validated-image.sh promote-amd64-regular "$SOURCE_SHA" ;;
+            promote:full) bash docker/publish-validated-image.sh promote-amd64-family "$SOURCE_SHA" ;;
+            rollback:*) bash docker/publish-validated-image.sh rollback-amd64-family "$SOURCE_SHA" ;;
+            *) echo "ERROR: unsupported request" >&2; exit 64 ;;
+          esac
+
+      - name: Summary
+        if: ${{ always() }}
+        shell: bash
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          {
+            echo "## AMD64 rolling tags: ${PROMOTE_ACTION} ${JOB_STATUS}"
+            echo
+            echo "- images of mirror commit \`${SOURCE_SHA}\`"
+            echo "- requested by ${GITHUB_ACTOR}"
+            printf -- '- reason: %s\n' "${PROMOTE_REASON:-none given}"
+            echo
+            echo "Hosts that track a rolling tag take the image at their next update check. Nothing else is changed: no tag is deleted, no immutable tag is moved."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1929,4 +1929,60 @@ rm -f /tmp/devshot-desktop-probe.json
 test -w /var/log/devshot/agent-terminal.log
 su -s /bin/sh devshot -c 'test -w /var/log/devshot/agent-terminal.log'
 su -s /bin/sh devshot -c 'git config --global --get init.defaultBranch' | grep -qx main
+
+# ── 6. Root manifest (spec 488 step 3.5) ──────────────────────────────────
+# The last step, so nothing above changes a file after it is listed: every
+# entry of the OS inventory (the paths an OS save captures as "apps",
+# internal/workspace/system_snapshot.go SystemInventory + SystemOptionalInventory)
+# with type, permission bits, owner, size and mtime. A delta OS save
+# (STUDIO_OS_SAVE_DELTA) keeps only what differs from it; its id (the SHA-256
+# of the uncompressed file) ties a delta save to this exact image. The format
+# is parsed by internal/workspace/root_manifest.go (ParseRootManifest). It
+# lives under etc/devshot, which no save captures and every restore keeps
+# from the new machine. Deterministic: sorted, gzip without a timestamp.
+mkdir -p /etc/devshot
+python3 - <<'ROOT_MANIFEST'
+import gzip, json, os, stat
+ROOT = os.environ.get('DEVSHOT_ROOT_MANIFEST_ROOT', '/')
+OUT = os.environ.get('DEVSHOT_ROOT_MANIFEST_OUT', '/etc/devshot/root-manifest.jsonl.gz')
+NAMES = ['usr', 'etc', 'opt', 'var/lib', 'bin', 'sbin', 'lib', 'lib64', 'srv', 'var/opt', 'root/.local']
+SELF = 'etc/devshot/root-manifest.jsonl.gz'
+rows = {}
+def add(rel, st):
+    if rel == SELF or rel in rows:
+        return
+    if stat.S_ISREG(st.st_mode):
+        kind, size, link = 'f', st.st_size, ''
+    elif stat.S_ISDIR(st.st_mode):
+        kind, size, link = 'd', 0, ''
+    elif stat.S_ISLNK(st.st_mode):
+        kind, size, link = 'l', 0, os.readlink(os.path.join(ROOT, rel))
+    else:
+        return
+    rows[rel] = [rel, kind, stat.S_IMODE(st.st_mode), st.st_uid, st.st_gid, size, st.st_mtime_ns // 1000000000, link]
+for name in NAMES:
+    top = os.path.join(ROOT, name)
+    try:
+        st = os.lstat(top)
+    except FileNotFoundError:
+        continue
+    add(name, st)
+    if not stat.S_ISDIR(st.st_mode):
+        continue
+    for current, dirs, files in os.walk(top):
+        for entry in dirs + files:
+            full = os.path.join(current, entry)
+            add(os.path.relpath(full, ROOT), os.lstat(full))
+lines = [json.dumps({'schema': 'devshot-root-manifest-v1'})]
+lines += [json.dumps(rows[rel], separators=(',', ':')) for rel in sorted(rows)]
+data = ('\n'.join(lines) + '\n').encode('utf-8', 'surrogateescape')
+os.makedirs(os.path.dirname(OUT), exist_ok=True)
+with open(OUT + '.tmp', 'wb') as raw:
+    with gzip.GzipFile(fileobj=raw, mode='wb', mtime=0, compresslevel=9) as out:
+        out.write(data)
+os.chmod(OUT + '.tmp', 0o644)
+os.replace(OUT + '.tmp', OUT)
+print('root manifest: %d entries' % len(rows))
+ROOT_MANIFEST
+test -s /etc/devshot/root-manifest.jsonl.gz
 echo "=== studio-desktop recipe complete ==="

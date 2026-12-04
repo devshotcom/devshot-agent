@@ -20,6 +20,10 @@ name: Build & Push Architecture Image Family
 # Tags produced by active groups:
 #   anticipatercom/devshot:amd64           — Dom0 orchestrator, Linux x86_64 (KVM)
 #   anticipatercom/devshot:amd64-kvm       — Direct QEMU backend, Linux x86_64
+#   anticipatercom/devshot:amd64-kvm-canary — the same, one release ahead:
+#                                            moved by this workflow; the
+#                                            rolling AMD64 tags are moved by
+#                                            promote-images.yml (spec 488)
 #   anticipatercom/devshot:amd64-fc        — Firecracker backend, Linux x86_64
 #   anticipatercom/devshot:arm64           — Dom0 orchestrator, Linux ARM64
 #   anticipatercom/devshot:arm64-mac       — Apple Silicon Docker Desktop alias
@@ -523,7 +527,14 @@ jobs:
           fi
           bash docker/self-hosted-builder.sh cleanup "${cleanup_images[@]}"
 
-      - name: Promote validated AMD64 family to rolling tags
+      # Spec 488 step 2.6 — this build no longer moves the rolling family.
+      # The validated image goes to `amd64-kvm-canary`, which one designated
+      # host tracks. `amd64`, `amd64-kvm` and (full) `amd64-fc` move later, in
+      # promote-images.yml, which the monorepo's Agent release dispatches
+      # only after its template bake succeeded and the Studio canary gave its
+      # verdict. A release that ends red after this step therefore never
+      # reaches a host that tracks a rolling tag.
+      - name: Move the AMD64 KVM canary tag to the validated image
         if: success()
         working-directory: ${{ env.CHECKOUT_DIR }}
         env:
@@ -531,8 +542,7 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           case "$RELEASE_MODE" in
-            regular) bash docker/publish-validated-image.sh promote-amd64-regular "${{ github.sha }}" ;;
-            full) bash docker/publish-validated-image.sh promote-amd64-family "${{ github.sha }}" ;;
+            regular|full) bash docker/publish-validated-image.sh promote-amd64-canary "${{ github.sha }}" ;;
             *) echo "ERROR: unsupported AMD64 release mode: $RELEASE_MODE" >&2; exit 64 ;;
           esac
 

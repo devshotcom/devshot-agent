@@ -13,7 +13,7 @@ readonly REGISTRY_PUSH_VMM_TIMEOUT_SECONDS=7200
 PROMOTION_AUTH_DIR=''
 
 usage() {
-  echo "usage: $0 reuse-immutable <arm64-dom0|arm64-fc|arm64-kvm|amd64-dom0|amd64-fc|amd64-kvm> <local-candidate> <40-char-sha> | push-immutable <arm64-dom0|arm64-fc|arm64-kvm|amd64-dom0|amd64-fc|amd64-kvm> <local-candidate> <40-char-sha> | promote-arm64-family <40-char-sha> | promote-amd64-family <40-char-sha> | promote-amd64-regular <40-char-sha>" >&2
+  echo "usage: $0 reuse-immutable <arm64-dom0|arm64-fc|arm64-kvm|amd64-dom0|amd64-fc|amd64-kvm> <local-candidate> <40-char-sha> | push-immutable <arm64-dom0|arm64-fc|arm64-kvm|amd64-dom0|amd64-fc|amd64-kvm> <local-candidate> <40-char-sha> | promote-arm64-family <40-char-sha> | promote-amd64-family <40-char-sha> | promote-amd64-regular <40-char-sha> | promote-amd64-canary <40-char-sha> | rollback-amd64-family <40-char-sha>" >&2
   exit 64
 }
 
@@ -1140,6 +1140,107 @@ PY
   echo "Promoted validated ARM64 family: dom0=$dom0_digest fc=$fc_digest kvm=$kvm_digest"
 }
 
+# Spec 488 step 2.6 — the canary tag. A validated KVM image goes to
+# `amd64-kvm-canary` first; the rolling family (`amd64`, `amd64-kvm`,
+# `amd64-fc`) moves later, in promote-images.yml, after the template bake and
+# the canary verdict. The canary tag is outside the family: no host that
+# tracks a rolling tag and no recovery (recover-published-family.sh matches
+# only `amd64-kvm-<40 hex>`) reads it.
+promote_amd64_canary() {
+  local source_sha="${1:-}" auth_dir expected_schema kvm_digest actual
+  require_sha "$source_sha"
+  : "${DOCKERHUB_USERNAME:?DOCKERHUB_USERNAME is required}"
+  : "${DOCKERHUB_TOKEN:?DOCKERHUB_TOKEN is required}"
+  : "${RUNNER_TEMP:?RUNNER_TEMP is required}"
+  : "${GITHUB_RUN_ID:?GITHUB_RUN_ID is required}"
+  : "${GITHUB_RUN_ATTEMPT:?GITHUB_RUN_ATTEMPT is required}"
+  [[ "$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+:[0-9]+$ ]]
+  case "$RUNNER_TEMP" in
+    /*) ;;
+    *) echo "ERROR: RUNNER_TEMP must be absolute" >&2; exit 64 ;;
+  esac
+  [ "$RUNNER_TEMP" != / ] || { echo "ERROR: RUNNER_TEMP must not be root" >&2; exit 64; }
+  expected_schema="$(required_family_schema amd64-kvm)" || exit 64
+
+  auth_dir="${RUNNER_TEMP%/}/devshot-amd64-canary-auth-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+  rm -rf -- "$auth_dir"
+  install -d -m 0700 "$auth_dir"
+  cleanup_canary_auth() {
+    local status=$?
+    trap - EXIT INT TERM
+    rm -rf -- "$auth_dir" || exit 1
+    exit "$status"
+  }
+  trap cleanup_canary_auth EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  canary_docker() {
+    local seconds="$1"
+    shift
+    timeout --foreground --signal=TERM --kill-after=30s "${seconds}s" \
+      env -u DOCKERHUB_TOKEN docker --config "$auth_dir" "$@"
+  }
+  canary_digest() {
+    local manifest digest
+    manifest="$(canary_docker 180 buildx imagetools inspect "$1" --format '{{json .Manifest}}')" || return 1
+    digest="$(jq -er '.digest | select(type == "string" and test("^sha256:[0-9a-f]{64}$"))' <<< "$manifest")" || return 1
+    printf '%s\n' "$digest"
+  }
+  printf '%s' "$DOCKERHUB_TOKEN" \
+    | timeout --foreground --signal=TERM --kill-after=15s 120s \
+        env -u DOCKERHUB_TOKEN docker --config "$auth_dir" login \
+          --username "$DOCKERHUB_USERNAME" --password-stdin
+
+  kvm_digest="$(canary_digest "$REPOSITORY:amd64-kvm-$source_sha")"
+  [ "$(registry_revision "$REPOSITORY:amd64-kvm-$source_sha")" = "$source_sha" ] || {
+    echo "ERROR: AMD64 KVM immutable revision does not match the canary source" >&2
+    exit 1
+  }
+  [ "$(registry_family_schema "$REPOSITORY:amd64-kvm-$source_sha")" = "$expected_schema" ] || {
+    echo "ERROR: AMD64 KVM immutable has the wrong image-family schema" >&2
+    exit 1
+  }
+  # One tag, no transaction: when the move fails the canary tag still names
+  # the previous validated image, which is what a failed step should leave.
+  canary_docker 600 buildx imagetools create --prefer-index=false \
+    --tag "$REPOSITORY:amd64-kvm-canary" "$REPOSITORY@$kvm_digest" || {
+      echo "ERROR: the AMD64 KVM canary tag could not be moved" >&2
+      exit 1
+    }
+  actual="$(canary_digest "$REPOSITORY:amd64-kvm-canary" 2>/dev/null || true)"
+  [ "$actual" = "$kvm_digest" ] || {
+    echo "ERROR: the AMD64 KVM canary tag did not verify" >&2
+    exit 1
+  }
+  rm -rf -- "$auth_dir"
+  trap - EXIT INT TERM
+  echo "Moved the AMD64 KVM canary tag: kvm=$kvm_digest (rolling tags unchanged)"
+}
+
+# Spec 488 step 2.3/2.6 — go back to a family that was validated and published
+# before. The family is moved by the same transaction as a promotion (Dom0
+# first, KVM commit marker last, the previous family restored on failure); the
+# mode is read from the immutable image itself: schema 3 is a regular release
+# (Firecracker untouched), schema 2 a full one. The canary tag follows, so the
+# canary host goes back too.
+rollback_amd64_family() {
+  local source_sha="${1:-}" schema mode
+  require_sha "$source_sha"
+  schema="$(registry_family_schema "$REPOSITORY:amd64-kvm-$source_sha")" || {
+    echo "ERROR: no validated immutable AMD64 KVM image exists for $source_sha" >&2
+    exit 1
+  }
+  case "$schema" in
+    3) mode=regular ;;
+    2) mode=full ;;
+    *) echo "ERROR: unsupported image-family schema: $schema" >&2; exit 1 ;;
+  esac
+  echo "Rolling the AMD64 family back to $source_sha (a $mode release)"
+  # Subshells: each transaction installs and clears its own EXIT trap.
+  ( RELEASE_MODE="$mode"; export RELEASE_MODE; promote_amd64_family "$source_sha" "$mode" )
+  ( RELEASE_MODE="$mode"; export RELEASE_MODE; promote_amd64_canary "$source_sha" )
+}
+
 for command in curl docker install jq timeout; do
   require_command "$command"
 done
@@ -1164,6 +1265,14 @@ case "${1:-}" in
   promote-amd64-regular)
     [ "$#" -eq 2 ] || usage
     promote_amd64_family "$2" regular
+    ;;
+  promote-amd64-canary)
+    [ "$#" -eq 2 ] || usage
+    promote_amd64_canary "$2"
+    ;;
+  rollback-amd64-family)
+    [ "$#" -eq 2 ] || usage
+    rollback_amd64_family "$2"
     ;;
   *) usage ;;
 esac
