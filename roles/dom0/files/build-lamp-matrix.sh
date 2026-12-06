@@ -43,6 +43,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUNTIME_VERIFY_SCRIPT="$SCRIPT_DIR/verify-studio-runtime-prerequisites.sh"
+QCOW2_LAYER_SCRIPT="$SCRIPT_DIR/qcow2-layer.sh"
 # shellcheck source=bounded-docker-run.sh
 source "$SCRIPT_DIR/bounded-docker-run.sh"
 
@@ -70,6 +71,7 @@ DISCOVERY="$SCRIPT_DIR/discover-lamp-variants.py"
 [ -f "$APP_LIB" ]     || { echo "ERROR: missing $APP_LIB" >&2; exit 1; }
 [ -f "$DISCOVERY" ]   || { echo "ERROR: missing $DISCOVERY" >&2; exit 1; }
 [ -f "$RUNTIME_VERIFY_SCRIPT" ] || { echo "ERROR: missing $RUNTIME_VERIFY_SCRIPT" >&2; exit 1; }
+[ -f "$QCOW2_LAYER_SCRIPT" ] || { echo "ERROR: missing $QCOW2_LAYER_SCRIPT" >&2; exit 1; }
 [ -f "$NODE_INSTALLER" ] || { echo "ERROR: missing $NODE_INSTALLER (recipes/lib beside the lamp recipes dir)" >&2; exit 1; }
 
 RECIPES_ROOT="$(cd "$LAMP_DIR/.." && pwd)"
@@ -219,14 +221,13 @@ rm -f "$STAGED_QCOW" "$STAGED_MANIFEST"
 
 # Compressed qcow2 with destination backing: every stage is a layer (the core
 # one on studio-desktop, the variants on lamp-shared). cd /output so the
-# relative -B path resolves both during convert (cluster diff) and later at
-# template-load time (qemu walking the chain on dom0).
+# relative base path resolves both while the layer is written and later at
+# template-load time (qemu walking the chain on dom0). qcow2-layer.sh stores
+# only the clusters that differ from the base.
 (
   cd /output
-  qemu-img convert -f raw -O qcow2 -c -m 8 -W \
-    -B "devshot-guest-${BASE_TEMPLATE}.qcow2" \
-    -F qcow2 \
-    /tmp/disk.raw "./.devshot-guest-${OUTPUT_NAME}.qcow2.tmp"
+  sh /qcow2-layer.sh /tmp/disk.raw "devshot-guest-${BASE_TEMPLATE}.qcow2" \
+    "./.devshot-guest-${OUTPUT_NAME}.qcow2.tmp"
 )
 ls -lh "$STAGED_QCOW"
 
@@ -299,6 +300,7 @@ else
     -e BASE_TEMPLATE="$TEMPLATE_BASE_NAME" \
     -v "$INNER_SCRIPT:/build.sh:ro" \
     -v "$RUNTIME_VERIFY_SCRIPT:/verify-studio-runtime-prerequisites.sh:ro" \
+    -v "$QCOW2_LAYER_SCRIPT:/qcow2-layer.sh:ro" \
     -v "$NODE_INSTALLER:/install-node.sh:ro" \
     -v "$CORE_RECIPE:/recipe.sh:ro" \
     -v "$LAMP_DIR:/recipe.d:ro" \
@@ -373,6 +375,7 @@ RECIPE
     -e BASE_TEMPLATE=lamp-shared \
     -v "$INNER_SCRIPT:/build.sh:ro" \
     -v "$RUNTIME_VERIFY_SCRIPT:/verify-studio-runtime-prerequisites.sh:ro" \
+    -v "$QCOW2_LAYER_SCRIPT:/qcow2-layer.sh:ro" \
     -v "$NODE_INSTALLER:/install-node.sh:ro" \
     -v "$variant_recipe:/recipe.sh:ro" \
     -v "$LAMP_DIR:/recipe.d:ro" \
