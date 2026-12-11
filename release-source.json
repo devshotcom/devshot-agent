@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "repository": "devshotcom/devshot",
-  "release_tag": "v0.6.1304",
-  "source_sha": "53dc83cc0027ebfbda71ade81f27aa2afb86ee74",
+  "release_tag": "v0.6.1305",
+  "source_sha": "d8ed18a0e53698396ca212a51c5e082661b07cfa",
   "release_mode": "regular"
 }
