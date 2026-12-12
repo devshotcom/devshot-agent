@@ -229,6 +229,6 @@ Stripped (`-ldflags="-s -w"`), statically linked (`CGO_ENABLED=0`).
 
 ## Build Info
 
-Auto-deployed by CI from [devshotcom/devshot@da30edb96f9068864d7f8c4931a91eb6859288b5](https://github.com/devshotcom/devshot/commit/da30edb96f9068864d7f8c4931a91eb6859288b5).
+Auto-deployed by CI from [devshotcom/devshot@5ac6348ce6e4bd2f0ea19c3affe7c2c5c8f184a2](https://github.com/devshotcom/devshot/commit/5ac6348ce6e4bd2f0ea19c3affe7c2c5c8f184a2).
 
-Last built: 2026-12-12T00:01:16Z
+Last built: 2026-12-12T01:55:49Z
