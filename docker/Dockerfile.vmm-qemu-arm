@@ -138,6 +138,11 @@ RUN mkdir -p /xen/qemu /xen/guests /tmp/xenstore-dom0 /var/run/netns /var/lib/cl
 # Run as unprivileged UID by default (spec 038 FR-020).
 # The entrypoint needs root for bridge + iptables; dropping after
 # setup is handled by the sandbox layer inside the Go agent.
+# Watchtower runs this right before it stops the container for a new image.
+# Exit 75 = a machine is in use, leave the container alone (host_update_gate.go).
+LABEL com.centurylinklabs.watchtower.lifecycle.pre-update="/opt/devshot/agent host-update-gate" \
+      com.centurylinklabs.watchtower.lifecycle.pre-update-timeout="1"
+
 USER root
 ENV container=docker
 STOPSIGNAL SIGRTMIN+3

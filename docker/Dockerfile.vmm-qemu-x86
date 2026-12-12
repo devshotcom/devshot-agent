@@ -112,6 +112,11 @@ RUN test "$IMAGE_FAMILY_SCHEMA" = 2 || test "$IMAGE_FAMILY_SCHEMA" = 3
 LABEL org.opencontainers.image.revision="$SOURCE_SHA" \
       io.devshot.image-family.schema="$IMAGE_FAMILY_SCHEMA"
 
+# Watchtower runs this right before it stops the container for a new image.
+# Exit 75 = a machine is in use, leave the container alone (host_update_gate.go).
+LABEL com.centurylinklabs.watchtower.lifecycle.pre-update="/opt/devshot/agent host-update-gate" \
+      com.centurylinklabs.watchtower.lifecycle.pre-update-timeout="1"
+
 USER root
 ENV container=docker
 STOPSIGNAL SIGRTMIN+3
