@@ -48,6 +48,14 @@ DENY = {
     # lamp-sw-6.5". A template that cannot be installed without disabling the
     # audit is not one to ship.
     ("shopware", "6.5"),
+    # Shopware 6.6: every 6.6 release up to 6.6.10.33 requires tecnickcom/tcpdf
+    # ^6.7.7, and PKSA-2q83-1815-s24b (SSRF through redirects) now covers all
+    # of TCPDF below 7.0.0. Composer's audit refuses the install, so release
+    # run 48994830937 (v0.6.1312, 2026-12-12) baked everything but lamp-sw-6.6
+    # and publishing stopped on "current bake is incomplete". The Studio's
+    # Shopware stack uses 6.7. Take this entry out once a 6.6 release accepts
+    # a TCPDF without advisories.
+    ("shopware", "6.6"),
     # Shopware 6.7 was denied 2026-11-11 (6.7.16.0 needed mcp/sdk ^0.8.1, which
     # the audit refuses: PKSA-s52d-n7sx-trsg). Since 6.7.16.1 it needs
     # ^0.9.0, which no advisory affects; 6.7.17.0 installs with a clean audit
