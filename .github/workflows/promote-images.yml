@@ -66,7 +66,9 @@ jobs:
   move-rolling-tags:
     # The workflow definition of main only, never one from another ref.
     if: ${{ github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-latest
+    runs-on:
+      group: devshot-agent-builders
+      labels: [self-hosted, Linux, X64, devshot-runner]
     timeout-minutes: 30
     env:
       PROMOTE_ACTION: ${{ inputs.action }}
@@ -95,6 +97,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          path: source-move-rolling-tags-${{ github.run_id }}-${{ github.run_attempt }}
           persist-credentials: false
 
       # A promotion arrives hours after its build. When a newer release was
@@ -107,6 +110,7 @@ jobs:
         env:
           GITHUB_API_TOKEN: ${{ github.token }}
           MIRROR_REPOSITORY: ${{ github.repository }}
+        working-directory: source-move-rolling-tags-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
           order="$(bash docker/promotion-order.sh "$SOURCE_SHA")"
@@ -125,6 +129,7 @@ jobs:
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        working-directory: source-move-rolling-tags-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
           case "$PROMOTE_ACTION:$RELEASE_MODE" in
@@ -139,6 +144,7 @@ jobs:
         shell: bash
         env:
           JOB_STATUS: ${{ job.status }}
+        working-directory: source-move-rolling-tags-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           {
             echo "## AMD64 rolling tags: ${PROMOTE_ACTION} ${JOB_STATUS}"
@@ -149,3 +155,7 @@ jobs:
             echo
             echo "Hosts that track a rolling tag take the image at their next update check. Nothing else is changed: no tag is deleted, no immutable tag is moved."
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove isolated checkout
+        if: always()
+        run: rm -rf -- "${GITHUB_WORKSPACE:?}/source-move-rolling-tags-${{ github.run_id }}-${{ github.run_attempt }}"
