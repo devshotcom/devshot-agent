@@ -32,7 +32,7 @@ set -eux
 # answer to that failure is to move this pin forward, never to relax it.
 # `--available` re-installs packages whose build changed between branches
 # (the guest base is a different Alpine release than this pin).
-ALPINE_BRANCH=v3.24
+ALPINE_BRANCH=v3.25
 PHP_VERSIONS="83 84 85"
 PHP_DEFAULT=83
 sed -i "s|/alpine/v3\.[0-9]\+|/alpine/${ALPINE_BRANCH}|g" /etc/apk/repositories

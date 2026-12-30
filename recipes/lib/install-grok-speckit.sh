@@ -8,7 +8,7 @@ set -eux
 # Python's venv bootstrap work the same in an interactive shell and a bake VM.
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
-GROK_VERSION=1.0.70
+GROK_VERSION=1.0.122
 SPEC_KIT_VERSION=0.12.17
 SPEC_KIT_COMMIT=284e9a6a80106457129addeddedaf1641a374771
 
@@ -16,11 +16,11 @@ ARCH=$(uname -m)
 case "$ARCH" in
   x86_64|amd64)
     GROK_ARCH=x86_64
-    GROK_SHA256=22d281c5964c5444147328096ba2a221f3f0874c6858e27c825656a80f6e58e9
+    GROK_SHA256=a13cf78925562bfd98517f272675d735f6881b4983ca40862bc89dee8f9e87f3
     ;;
   aarch64|arm64)
     GROK_ARCH=aarch64
-    GROK_SHA256=3aa36883574b263088e5addffe241f55430e8daaee1a0c4934b02180007a9761
+    GROK_SHA256=2c57d898e74b9fb4628ed68cae197c8d7bf791414f3b3e541bb082f454167296
     ;;
   *)
     echo "ERROR: unsupported architecture $ARCH for Grok Build" >&2
@@ -41,7 +41,7 @@ install -m 0755 /tmp/grok /opt/grok/grok
 chmod -R a+rX /opt/grok
 ln -sfn /opt/grok/grok /usr/local/bin/grok
 rm -f /tmp/grok
-/opt/grok/grok --version | head -1
+test "$(/opt/grok/grok --version | awk 'NR == 1 { print $2 }')" = "$GROK_VERSION"
 
 /usr/bin/python3 -m venv /opt/specify-cli
 /opt/specify-cli/bin/pip install --no-cache-dir \
